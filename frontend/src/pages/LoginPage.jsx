@@ -30,7 +30,7 @@ export default function LoginPage({ setCurrentView, setCurrentUser }) {
         first_name: data.first_name,
         last_name: data.last_name,
         role: data.role,
-        id: 1,
+        id: data.user_id,
       })
       setCurrentView('dashboard')
     } catch (err) {

@@ -1,12 +1,17 @@
 require ("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const bcrypt = require("bcryptjs");
 const db = require("./db");
 const { connectMongo, getMongo} = require("./mongo");
 
 const app = express();
-const PORT = 3000;
-app.use(cors());
+const PORT = Number(process.env.PORT) || 3000;
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim())
+  : true;
+
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 
 //root route
@@ -19,7 +24,7 @@ app.get("/", (req, res) => {
 
 // get /departments
 app.get("/departments", (req, res) => {
-  const sql = "SELECT * FROM departments";
+  const sql = "SELECT id, NAME AS name, created_at FROM departments";
   db.query(sql, (err, results) => {
     if (err) {
       console.error("Error fetching departments:", err);
@@ -45,7 +50,7 @@ app.get("/users", (req, res) => {
 
 //get /tickets-returns all tickets
 app.get("/tickets", (req, res) => {
-  const sql = "SELECT * FROM tickets";
+  const sql = "SELECT id, title, description, LOWER(priority) AS priority, LOWER(status) AS status, submitted_by, assigned_to, department_id, created_at, updated_at FROM tickets";
   db.query(sql, (err, results) => {
     if (err) {
       console.error("Error fetching tickets:", err);
@@ -56,9 +61,10 @@ app.get("/tickets", (req, res) => {
   });
 });
 
+
 //get /tickets/open-returns all open tickets
 app.get("/tickets/open", (req, res) => {
-  const sql = "SELECT * FROM tickets WHERE status = 'open'";
+  const sql = "SELECT id, title, description, LOWER(priority) AS priority, LOWER(status) AS status, submitted_by, assigned_to, department_id, created_at, updated_at FROM tickets WHERE LOWER(status) = 'open'";
   db.query(sql, (err, results) => {
     if (err) {
       console.error("Error fetching open tickets:", err);
@@ -69,23 +75,50 @@ app.get("/tickets/open", (req, res) => {
   });
 });
 
-// Get /tickets/:id - returns a specific ticket by ID
-app.get("/tickets/:id", (req, res) => {
-  const ticketId = req.params.id;
-  const sql = "SELECT * FROM tickets WHERE id = ?";
-  db.query(sql, [ticketId], (err, results) => {
-    if (err) {
-      console.error("Error fetching ticket:", err);
-      res.status(500).json({ error: "Internal Server Error" });
-      return;
-    }
-    if (results.length === 0) {
-      res.status(404).json({ error: "Ticket not found" });
-      return;
-    }
-    res.json(results[0]);
-  });
+// GET /tickets/details — returns all tickets with joined user and department names
+app.get("/tickets/details", (req, res) => {
+    const sql = "SELECT t.id AS ticket_id, t.title, t.description, LOWER(t.priority) AS priority, LOWER(t.status) AS status, t.created_at, CONCAT(u1.first_name, ' ', u1.last_name) AS submitted_by, CONCAT(u2.first_name, ' ',u2.last_name) AS assigned_to, d.name AS department FROM tickets t JOIN users u1 ON t.submitted_by = u1.id LEFT JOIN users u2 ON t.assigned_to = u2.id JOIN departments d ON t.department_id = d.id ORDER BY t.created_at DESC";
+    db.query(sql, (error, results) => {
+        if(error){
+            console.error("error getting ticket details:", error);
+            return res.status(500).json({error:"failed to get ticket details"});
+        }
+        res.json(results);
+    });
 });
+
+// GET /tickets/:id/details-returns one ticket with joined names
+app.get('/tickets/:id/details', (req, res) => {
+    const ticketId = req.params.id;
+    const sql = "SELECT t.id AS ticket_id, t.title, t.description, LOWER(t.priority) AS priority, LOWER(t.status) AS status, t.created_at, CONCAT(u1.first_name, ' ', u1.last_name) AS submitted_by, CONCAT(u2.first_name, ' ', u2.last_name) AS assigned_to, d.name AS department FROM tickets t JOIN users u1 ON t.submitted_by = u1.id LEFT JOIN users u2 ON t.assigned_to = u2.id JOIN departments d ON t.department_id = d.id WHERE t.id = ?";
+    db.query(sql, [ticketId], (error, results) => {
+        if (error){
+            console.error("error getting ticket details:",error);
+            return res.status(500).json({error:"Failed to get ticket details"});
+        }
+        if (results.length === 0){
+            return res.status(404).json({error:"Ticket not found"});
+        }
+        res.json(results[0]);
+    });
+});
+
+// GET /tickets/:id — returns a single ticket by ID
+app.get("/tickets/:id", (req, res) => {
+    const ticketId = req.params.id;
+    const sql = "SELECT id, title, description, LOWER(priority) AS priority, LOWER(status) AS status, submitted_by, assigned_to, department_id, created_at, updated_at FROM tickets WHERE id = ?";
+    db.query(sql, [ticketId], (error, results) => {
+        if(error){
+            console.error("error getting open ticket:", error);
+            return res.status(500).json({error: "Failed to get open ticket"});
+        }
+        if(results.length === 0){
+            return res.status(404).json({error: "ticket not found"});
+        }
+        res.json(results[0]);
+    });
+});
+
 
 // POST /tickets - creates a new support ticket
 app.post("/tickets", (req, res) => {
@@ -104,14 +137,16 @@ app.post("/tickets", (req, res) => {
     });
   }
 
+  const normalizedPriority = String(priority).toLowerCase();
+  const normalizedStatus = String(status).toLowerCase();
   const validPriorities = ["low", "medium", "high", "critical"];
   const validStatuses = ["open", "in_progress", "resolved", "closed"];
 
-  if (!validPriorities.includes(priority)) {
+  if (!validPriorities.includes(normalizedPriority)) {
     return res.status(400).json({ error: "Invalid priority" });
   }
 
-  if (!validStatuses.includes(status)) {
+  if (!validStatuses.includes(normalizedStatus)) {
     return res.status(400).json({ error: "Invalid status" });
   }
 
@@ -132,7 +167,7 @@ app.post("/tickets", (req, res) => {
 
   db.query(
     sql,
-    [title.trim(), description.trim(), priority, status, submittedBy, departmentId],
+    [title.trim(), description.trim(), normalizedPriority, normalizedStatus, submittedBy, departmentId],
     (err, results) => {
       if (err) {
         console.error("Error creating ticket:", err);
@@ -172,12 +207,12 @@ app.post("/tickets/:id/notes", async (req, res) => {
         res.status(201).json({ message: "Note added successfully", noteId: result.insertId });
     } catch (error) {
         console.error("Error adding note:", error);
-        res.status(500).json({ error: "Internal Server Error" });
+        res.status(error.statusCode || 500).json({ error: error.message || "Internal Server Error" });
     }
 });
 // POST /users - creates a new user
 
-app.post("/users", (req, res) => {
+app.post("/users", async (req, res) => {
   const { first_name, last_name, department_id, email, password, role } = req.body;
   
   //Check required fields
@@ -201,7 +236,9 @@ if (!specialCharRegex.test(password)) {
   const userRole = role || "employee"; // Default role is "employee" if not provided
   const deptId = department_id || null; // Default department_id is null if not provided
 
-  db.query(sql, [first_name, last_name, deptId, email, password, userRole], (err, results) => {
+  const passwordHash = await bcrypt.hash(password, 12);
+
+  db.query(sql, [first_name, last_name, deptId, email, passwordHash, userRole], (err, results) => {
     if (err) {
       console.error("Error creating user:", err);
       res.status(500).json({ error: "Internal Server Error" });
@@ -250,8 +287,67 @@ app.post("/ticket-notes", async (req, res) => {
         });
     } catch (error) {
         console.error("Error creating ticket note:", error);
-        res.status(500).json({ error: "Internal Server Error" });
+        res.status(error.statusCode || 500).json({ error: error.message || "Internal Server Error" });
     }
+});
+
+//post /login - authenticates a user and returns a token
+app.post("/login", async (req, res) => {
+    const { email, password } = req.body;
+
+    //validate required fields
+    if (!email || !password) {
+        return res.status(400).json({ error: "Email and password are required" });
+    }
+    //look up user by email
+    const sql = "SELECT * FROM users WHERE email = ?";
+    db.query(sql, [email], async (err, results) => {
+        if (err) {
+            console.error("Error looking up user:", err);
+            return res.status(500).json({ error: "Internal Server Error" });
+        }
+        if (results.length === 0) {
+            return res.status(401).json({ error: "Invalid email or password" });
+        }
+        const user = results[0];
+        const passwordIsHashed = /^\$2[aby]\$/.test(user.password);
+        const passwordMatches = passwordIsHashed
+          ? await bcrypt.compare(password, user.password)
+          : password === user.password;
+
+        if (!passwordMatches) {
+            return res.status(401).json({ error: "Invalid email or password" });
+        }
+
+        // Upgrade legacy plaintext passwords after a successful login.
+        if (!passwordIsHashed) {
+            const passwordHash = await bcrypt.hash(password, 12);
+            db.query("UPDATE users SET password = ? WHERE id = ?", [passwordHash, user.id], (updateError) => {
+                if (updateError) console.error("Failed to upgrade password hash:", updateError);
+            });
+        }
+        try{
+            const mongoDB = getMongo();
+            await mongoDB.collection("activity_logs").insertOne({
+                ticket_id: null,
+                user_id: user.id,
+                action: "user_login",
+                details: `${user.first_name} ${user.last_name} logged in as a ${user.role}`,
+                timestamp: new Date()
+            });
+        } catch (mongoError) {
+            console.error("failed to log login activity:", mongoError);
+        }
+        //return user info including role
+        return res.status(200).json({
+                 message: "Login successful",
+                user_id: user.id,
+                email: user.email,
+                first_name: user.first_name,
+                last_name: user.last_name,
+                role: user.role
+        });
+    });
 });
 
 //get/ticket-notes - returns all notes for tickets from mongo db
@@ -263,7 +359,7 @@ app.get("/ticket-notes", async (req, res) => {
         res.json(notes);
     } catch (error) {
         console.error("Error fetching ticket notes:", error);
-        res.status(500).json({ error: "Internal Server Error" });  
+        res.status(error.statusCode || 500).json({ error: error.message || "Internal Server Error" });
     }
 });
 
@@ -276,7 +372,7 @@ app.get("/ticket-notes/:ticketId", async (req, res) => {
         res.json(notes);
     } catch (error) {
         console.error("Error fetching ticket notes:", error);
-        res.status(500).json({ error: "Internal Server Error" });
+        res.status(error.statusCode || 500).json({ error: error.message || "Internal Server Error" });
     }
 });
 
@@ -325,7 +421,7 @@ app.post("/activity-logs", async (req, res) => {
         });
     } catch (error) {
         console.error("Error creating activity log:", error);
-        res.status(500).json({ error: "Internal Server Error" });
+        res.status(error.statusCode || 500).json({ error: error.message || "Internal Server Error" });
     }
 });
 
@@ -336,13 +432,28 @@ app.get("/activity-logs", async (req, res) => {
         res.json(logs);
     } catch (error) {
         console.error("Error fetching activity logs:", error);
-        res.status(500).json({ error: "Internal Server Error" });
+        res.status(error.statusCode || 500).json({ error: error.message || "Internal Server Error" });
     }
+});
+
+// Return a clear response when a request contains malformed JSON.
+app.use((error, req, res, next) => {
+    if (error instanceof SyntaxError && error.status === 400 && "body" in error) {
+        return res.status(400).json({
+            error: "Invalid JSON body. Send a raw JSON object without wrapping it in quotes or escaping its double quotes."
+        });
+    }
+
+    next(error);
 });
 
 // started the server and connected to the databases 
 async function startServer() {
-    await connectMongo();
+    try {
+        await connectMongo();
+    } catch (error) {
+        console.error("MongoDB connection failed; Mongo-backed endpoints will be unavailable:", error.message);
+    }
     app.listen(PORT, () => {
         console.log(`Server is running on port HTTP://localhost:${PORT}`);
     });

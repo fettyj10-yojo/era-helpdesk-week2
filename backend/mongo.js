@@ -9,6 +9,11 @@ async function connectMongo() {
     console.log("Connected to the MongoDB database: helpdesk_db");
 }
 function getMongo() {
+    if (!db) {
+        const error = new Error("MongoDB is unavailable");
+        error.statusCode = 503;
+        throw error;
+    }
     return db;
 }
 

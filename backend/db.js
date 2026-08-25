@@ -12,7 +12,7 @@ const db = mysql.createConnection({
 
 db.connect((error) => {
   if (error) {
-    console.error("Error connecting to the database:", err);
+    console.error("Error connecting to the database:", error);
     return;
   }
   console.log("Connected to the MySQL database. helpdesk_db");

@@ -52,7 +52,7 @@ export default function CreateTicketPage({ currentUser, setCurrentView }) {
           description: description,
           priority: priority,
           status: 'open',
-          submitted_by: currentUser.id || 1,
+          submitted_by: currentUser.id,
           department_id: parseInt(departmentId),
         }),
       })
